@@ -9,6 +9,8 @@ const STAGES = [
       [0, 0],
       [1, 0],
       [0, 1, 0],
+      [0, 0, 1],
+      [1, 0, 1, 0],
     ],
     prize: 'wrench',
   },
@@ -19,10 +21,17 @@ const STAGES = [
       [1, 0, 1],
       [0, 1, 0],
       [0, 1, 0, 1],
+      [1, 1, 0],
+      [1, 0, 1, 1],
     ],
     prize: 'ratchet',
   },
-  { name: 'Main Stage', art: 'encore', waves: [[1, 0, 1], [1, 1, 0, 0], [2]], prize: 'wrench' },
+  {
+    name: 'Main Stage',
+    art: 'encore',
+    waves: [[1, 0, 1], [1, 1, 0, 0], [0, 1, 0, 1], [1, 1, 1, 0], [2], [3]],
+    prize: 'wrench',
+  },
 ];
 const ITEMS = {
   wrench: { label: 'Wrench', uses: 8, damage: 1.55, reach: 82, color: '#ffc72b' },
@@ -61,6 +70,11 @@ const PERKS = [
 const LEFT = 60,
   BACK = 492,
   FRONT = 667;
+const RIDE = 5200,
+  RAGE_TIME = 7,
+  RAGE_COOL = 20,
+  RAGE_BOOST = 1.75,
+  RAGE_LINE = 'Da li želiš da te nabodem šakom?';
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const dist = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 1.5);
 function actor(x, y, hp) {
@@ -86,7 +100,7 @@ function actor(x, y, hp) {
 class Fight {
   constructor(sound = () => {}, width = 1280) {
     this.sound = sound;
-    this.time = this.combo = this.comboTime = this.score = this.bestCombo = this.kos = 0;
+    this.time = this.combo = this.comboTime = this.score = this.bestCombo = this.kos = this.plowed = 0;
     this.freeze = this.shake = this.red = 0;
     this.width = width;
     this.player = {
@@ -98,11 +112,13 @@ class Fight {
       uses: 0,
       chain: 0,
       chainTime: 0,
+      rage: 0,
+      rageCool: 0,
     };
     this.startStage(0);
   }
 
-  startStage(index) {
+  startStage(index, ride = false) {
     this.stage = index;
     this.level = STAGES[index];
     this.wave = this.camera = this.lock = this.shake = this.red = this.freeze = 0;
@@ -110,19 +126,101 @@ class Fight {
     this.enemies = [];
     this.drops = [];
     this.effects = [];
+    this.shots = [];
+    this.say = this.bike = this.ride = null;
     this.combo = this.comboTime = 0;
     const p = this.player;
     const spawn = clamp(this.width * 0.22, 120, 330);
     Object.assign(p, actor(spawn, 576, p.maxHp), { hp: Math.min(p.maxHp, p.hp + 25), chain: 0, chainTime: 0 });
-    this.spawnWave();
+    if (ride) this.startRide(spawn);
+    else this.spawnWave();
     this.drop(this.level.prize, spawn + Math.min(202, this.width * 0.28), 568);
     this.sound('start');
+  }
+
+  startRide(goal) {
+    const p = this.player;
+    this.phase = 'ride';
+    this.banner = 1.6;
+    this.ride = { goal, speed: 0, hum: 0 };
+    p.x = goal - RIDE;
+    this.camera = p.x - goal;
+    for (let i = 0; i < 10; i++) {
+      const e = actor(p.x + 1000 + i * 400 + (i % 2) * 90, [560, 610, 520, 650, 585][i % 5], 1);
+      Object.assign(e, { type: i % 3 === 2 ? 1 : 0, dir: -1, cooldown: 0, delay: 0, lane: i % 4, speed: 0, specials: 0 });
+      this.enemies.push(e);
+    }
+    this.sound('rev');
+  }
+
+  rideStep(dt, input) {
+    const p = this.player,
+      r = this.ride;
+    r.speed = Math.min(r.speed + 1300 * dt, 1080, 150 + (r.goal - p.x) * 2.4);
+    p.x = Math.min(r.goal, p.x + r.speed * dt);
+    p.y = clamp(p.y + input.y * 270 * dt, BACK, FRONT);
+    p.dir = 1;
+    p.stride += (dt * r.speed) / 60;
+    r.hum -= dt;
+    if (r.hum <= 0) {
+      r.hum = 0.11;
+      this.sound('engine');
+      this.effect('dust', p.x - 120, p.y, 0.22);
+    }
+    for (const e of this.enemies) {
+      if (!e.hp) continue;
+      const dx = e.x - p.x;
+      if (dx < 760) {
+        e.moving = true;
+        e.stride += dt * 10;
+        e.x -= 95 * dt;
+        e.y += clamp((p.y - e.y) / 30, -1, 1) * 70 * dt;
+      }
+      if (dx < -500) e.hp = 0;
+      else if (dx < 150 && dx > -70 && Math.abs(e.y - p.y) < 62) this.plow(e);
+    }
+    if (p.x < r.goal) return;
+    this.bike = { x: p.x - 36, y: p.y };
+    this.ride = null;
+    this.enemies = this.enemies.filter((e) => !e.hp);
+    p.z = 1;
+    p.vz = 430;
+    p.vx = 170;
+    this.spawnWave();
+  }
+
+  plow(e) {
+    e.hp = 0;
+    e.death = 0.7;
+    e.flash = 0.105;
+    e.vx = 760 + this.ride.speed * 0.3;
+    e.vz = 560;
+    this.kos++;
+    this.plowed++;
+    this.comboTime = 2.06;
+    this.bestCombo = Math.max(this.bestCombo, ++this.combo);
+    this.score += 300 + Math.min(this.combo, 10) * 25;
+    this.shake = 12;
+    this.freeze = 0.03;
+    this.burst(e.x - 30, e.y - 128, '#ffb420', 16);
+    this.sound('smash');
+  }
+
+  powerUp() {
+    const p = this.player;
+    p.rage = RAGE_TIME;
+    p.rageCool = RAGE_COOL;
+    this.say = { text: RAGE_LINE, t: 2.8 };
+    this.effect('pulse', p.x, p.y - p.z - 103, 0.42, { color: '#ff7a1f', radius: 250 });
+    this.burst(p.x, p.y - p.z - 130, '#ff7a1f', 16);
+    this.shake = 8;
+    this.sound('power');
   }
 
   upgrade(index) {
     if (this.phase !== 'upgrade' || !PERKS[index]) return;
     PERKS[index].apply(this.player);
-    this.startStage(this.stage + 1);
+    this.startStage(this.stage + 1, true);
   }
 
   spawnWave() {
@@ -130,14 +228,15 @@ class Fight {
     this.phase = 'fight';
     const lineup = this.level.waves[this.wave];
     lineup.forEach((type, i) => {
-      const boss = type === 2;
+      const boss = type >= 2,
+        god = type === 3;
       const side = i === 2 || (this.wave && i === 1) ? -1 : 1;
       const pos =
         this.player.x + side * (Math.min(410, this.width * 0.57) + (i % 2) * 190 + (i === 3 ? 165 : 0));
       const e = actor(
         clamp(pos, LEFT, this.end - LEFT),
         [542, 632, 506, 586][i],
-        boss ? 740 : (type === 0 ? 62 : 107) + this.stage * 13
+        god ? 1150 : boss ? 740 : (type === 0 ? 62 : 107) + this.stage * 13
       );
       Object.assign(e, {
         type,
@@ -145,9 +244,10 @@ class Fight {
         cooldown: 0.72 + i * 0.36,
         delay: i * 0.38,
         lane: i,
-        speed: (boss ? 154 : type === 0 ? 150 : 105) + 10 * this.stage,
+        speed: (god ? 112 : boss ? 154 : type === 0 ? 150 : 105) + 10 * this.stage,
         specials: 0,
       });
+      if (god) e.z = 640;
       this.enemies.push(e);
     });
     if (this.wave) this.sound('wave');
@@ -159,11 +259,14 @@ class Fight {
   get length() {
     return 1330 + (this.level.waves.length - 1) * 990;
   }
+  get left() {
+    return this.ride ? this.ride.goal - RIDE - 400 : LEFT;
+  }
   get end() {
     return this.phase === 'walk' ? this.gate + 990 : this.gate;
   }
   get boss() {
-    return this.enemies.find((e) => e.type === 2 && e.hp > 0);
+    return this.enemies.find((e) => e.type >= 2 && e.hp > 0);
   }
   drop(type, x, y) {
     this.drops.push({ type, x: clamp(x, 80, this.end - 80), y: clamp(y, BACK, FRONT), t: 0 });
@@ -223,7 +326,7 @@ class Fight {
 
   strike(e, damage, heavy, dir) {
     const p = this.player,
-      boss = e.type === 2;
+      boss = e.type >= 2;
     e.hp = Math.max(0, e.hp - damage);
     const armor = e.attack && (boss || e.attack.charge) && p.attack.kind !== 'fury';
     if (!armor || e.hp === 0) {
@@ -238,7 +341,11 @@ class Fight {
       e.vx = dir * 570;
       e.vz = 410;
       this.kos++;
-      this.score += boss ? 5000 : e.type ? 550 : 350;
+      this.score += e.type === 3 ? 12000 : boss ? 5000 : e.type ? 550 : 350;
+      if (e.type === 3) {
+        this.shots = [];
+        for (let i = 0; i < 5; i++) this.burst(e.x + (i - 2) * 70, e.y - 120 - ((i * 37) % 5) / 5 * 190, i % 2 ? '#ffd34a' : '#ff59aa', 14);
+      }
       if (!boss && this.kos % 4 === 1) this.drop('food', e.x + dir * 84, e.y);
       if (!boss && this.kos % 4 === 2) this.drop('coffee', e.x + dir * 70, e.y);
     }
@@ -251,7 +358,7 @@ class Fight {
     this.burst(
       e.x - dir * 30,
       e.y - e.z - 128,
-      p.attack.kind === 'fury' ? '#58f5ff' : '#ffb420',
+      p.attack.kind === 'fury' ? '#58f5ff' : p.rage > 0 ? '#ff5a1f' : '#ffb420',
       heavy ? 18 : 9
     );
     this.sound(heavy ? 'smash' : 'hit');
@@ -316,7 +423,10 @@ class Fight {
     const p = this.player;
     p.moving = false;
     p.chainTime -= dt;
+    p.rage = Math.max(0, p.rage - dt);
+    p.rageCool = Math.max(0, p.rageCool - dt);
     if (p.stun > 0 || !p.hp) return;
+    if (input.power && !p.rageCool) this.powerUp();
     const special = input.fury && p.fury >= 100;
     if (input.jump && !p.z && !p.vz && (!p.attack || p.attack.t > p.attack.wind + 0.05) && !special) {
       p.vz = 665;
@@ -372,7 +482,7 @@ class Fight {
         a.hit.add(e);
         this.strike(
           e,
-          Math.round(a.damage * p.power),
+          Math.round(a.damage * p.power * (p.rage > 0 ? RAGE_BOOST : 1)),
           ['kick', 'fly', 'fury'].includes(a.kind) || a.weapon === 'ratchet',
           Math.sign(e.x - p.x) || p.dir
         );
@@ -390,11 +500,12 @@ class Fight {
 
   enemyStep(e, dt) {
     const p = this.player;
-    const boss = e.type === 2;
+    const boss = e.type >= 2,
+      god = e.type === 3;
     e.moving = false;
     e.cooldown -= dt;
     e.delay -= dt;
-    if (!e.hp || e.stun > 0 || e.delay > 0 || !p.hp) return;
+    if (!e.hp || e.stun > 0 || e.delay > 0 || !p.hp || (god && e.z > 0)) return;
     if (e.attack) {
       const a = e.attack;
       a.t += dt;
@@ -404,6 +515,15 @@ class Fight {
           this.sound('boom');
           this.shake = 10;
           this.effect('pulse', e.x, e.y, 0.55, { color: '#ff3786', radius: 345, flat: true });
+        } else if (a.volley) {
+          this.sound('boom');
+          for (const lane of [-1, 0, 1])
+            this.shots.push({
+              x: e.x + e.dir * 110,
+              y: clamp(e.y + lane * 80, BACK, FRONT),
+              vx: e.dir * (e.hp < 520 ? 690 : 540),
+              life: 2.6,
+            });
         } else {
           this.sound('whoosh');
           e.x += e.dir * (a.charge ? 93 : 28);
@@ -416,17 +536,24 @@ class Fight {
           const radius = 345 * Math.sqrt(clamp((a.t - a.wind) / 0.55, 0, 1));
           const d = dist(e, p);
           if (d <= radius + 32 && d > radius - 105 && p.z < 35) {
-            this.hurt(Math.sign(p.x - e.x) || e.dir, 18);
+            this.hurt(Math.sign(p.x - e.x) || e.dir, god ? 34 : 28);
             a.spent = true;
           }
-        } else if (a.t < a.wind + 0.12 && dx >= -20 && dx <= 160 && Math.abs(e.y - p.y) < 48 && p.z < 82) {
-          this.hurt(e.dir, boss ? 16 : e.type ? 12 : 9);
+        } else if (
+          !a.volley &&
+          a.t < a.wind + 0.12 &&
+          dx >= -20 &&
+          dx <= (god ? 215 : 160) &&
+          Math.abs(e.y - p.y) < 48 &&
+          p.z < 82
+        ) {
+          this.hurt(e.dir, god ? 30 : boss ? 25 : e.type ? 17 : 13);
           a.spent = true;
         }
       }
       if (a.t > a.wind + (a.special ? 0.94 : 0.33)) {
         e.attack = null;
-        e.cooldown = (boss ? 0.33 : e.type ? 0.84 : 1.05) + e.lane * 0.08;
+        e.cooldown = (god ? (e.hp < 520 ? 0.4 : 0.62) : boss ? 0.33 : e.type ? 0.84 : 1.05) + e.lane * 0.08;
       }
       return;
     }
@@ -434,27 +561,33 @@ class Fight {
     const dx = p.x - e.x,
       dy = p.y - e.y;
     e.dir = Math.sign(dx) || e.dir;
-    const special = boss && e.specials % 2 === 0;
+    const volley = god && e.specials % 3 === 0;
+    const special = god ? e.specials % 3 === 1 : boss && e.specials % 2 === 0;
     const charge = e.type === 1 && e.specials % 2 === 0;
     const slots = this.enemies.filter((other) => other.attack).length;
     if (
       e.cooldown <= 0 &&
-      (special ? dist(p, e) < 310 : Math.abs(dx) < (charge ? 223 : 140) && Math.abs(dy) < 39) &&
+      (volley
+        ? Math.abs(dx) < 720
+        : special
+          ? dist(p, e) < 310
+          : Math.abs(dx) < (charge ? 223 : god ? 190 : 140) && Math.abs(dy) < 39) &&
       slots < (this.stage === 0 ? 1 : 2)
     ) {
       e.attack = {
         t: 0,
-        wind: special ? 0.78 : boss ? 0.33 : charge ? 0.65 : e.type ? 0.46 : 0.53,
+        wind: special ? 0.78 : volley ? 0.72 : god ? 0.4 : boss ? 0.33 : charge ? 0.65 : e.type ? 0.46 : 0.53,
         special,
         charge,
+        volley,
       };
       e.specials++;
-      if (special) this.sound('warning');
+      if (special || volley) this.sound('warning');
       return;
     }
     // Fan out in separate lanes until there's an opening to approach.
     const wait = slots > 0 && !boss && e.cooldown <= 0;
-    const stop = wait ? 179 : 98 + e.lane * 5;
+    const stop = wait ? 179 : (god ? 132 : 98) + e.lane * 5;
     let vx = Math.sign(dx) * (Math.abs(dx) > stop ? 1 : Math.abs(dx) < 72 ? -1 : 0);
     let vy = clamp((dy + (wait ? (e.lane % 2 ? 66 : -66) : 0)) / 28, -1, 1);
     for (const other of this.enemies) {
@@ -465,7 +598,7 @@ class Fight {
         vy += (Math.sign(e.y - other.y) || Math.sign(e.lane - other.lane)) * (1 - gap / 98) * 1.65;
       }
     }
-    const speed = e.speed * (Math.abs(dx) > 420 ? 1.46 : 1) * (boss && e.hp < 220 ? 1.3 : 1);
+    const speed = e.speed * (Math.abs(dx) > 420 ? 1.46 : 1) * (boss && e.hp < (god ? 520 : 220) ? 1.3 : 1);
     if (Math.abs(vx) + Math.abs(vy) > 0.18) {
       e.moving = true;
       e.x += clamp(vx, -1, 1) * dt * speed;
@@ -480,7 +613,7 @@ class Fight {
     const gap = Math.abs(p.x - e.x),
       dy = Math.abs(p.y - e.y);
     if (dy > 66) return;
-    const width = (e.type === 2 ? 115 : 95) * Math.min(1, (66 - dy) / 28);
+    const width = (e.type === 3 ? 135 : e.type === 2 ? 115 : 95) * Math.min(1, (66 - dy) / 28);
     if (gap >= width) return;
     const dir = Math.sign(e.x - p.x) || p.dir;
     const share = e.attack?.fired ? 0.12 : 0.62;
@@ -502,7 +635,7 @@ class Fight {
         this.effect('dust', a.x, a.y, 0.23);
       }
     }
-    a.x = clamp(a.x, LEFT, this.end - LEFT);
+    a.x = clamp(a.x, this.left, this.end - LEFT);
     a.y = clamp(a.y, BACK, FRONT);
     if (!a.hp) a.death = Math.max(0, a.death - dt);
   }
@@ -521,16 +654,31 @@ class Fight {
     if (this.comboTime <= 0) this.combo = 0;
     this.width = width;
     const p = this.player;
-    this.playerStep(dt, input);
+    if (this.say && (this.say.t -= dt) <= 0) this.say = null;
+    if (this.ride) this.rideStep(dt, input);
+    else this.playerStep(dt, input);
     this.physics(p, dt);
     for (const e of this.enemies) {
+      if (this.ride) {
+        this.physics(e, dt);
+        continue;
+      }
       this.enemyStep(e, dt);
       this.physics(e, dt);
       this.separate(e);
     }
     this.enemies = this.enemies.filter((e) => e.hp || e.death > 0);
+    for (const s of this.shots) {
+      s.x += s.vx * dt;
+      s.life -= dt;
+      if (p.hp && p.inv <= 0 && p.z < 60 && Math.abs(s.x - p.x) < 48 && Math.abs(s.y - p.y) < 34) {
+        s.life = 0;
+        this.hurt(Math.sign(s.vx), 22);
+      }
+    }
+    this.shots = this.shots.filter((s) => s.life > 0);
     for (const d of this.drops) d.t += dt;
-    if (p.hp) this.collect();
+    if (p.hp && !this.ride) this.collect();
     for (const f of this.effects) {
       f.life -= dt;
       if (f.vx) f.x += f.vx * dt;
@@ -543,6 +691,7 @@ class Fight {
       if (this.wave + 1 < this.level.waves.length) {
         this.phase = 'walk';
         this.drop(this.wave === 0 ? 'coffee' : this.stage === 1 ? 'wrench' : 'ratchet', this.gate + 30, 570);
+        if (this.level.waves[this.wave + 1][0] >= 2) this.drop('food', this.gate + 150, 570);
       } else {
         this.phase = 'clear';
         this.lock = 1.1;
@@ -557,12 +706,12 @@ class Fight {
     } else if (this.phase === 'down' && this.lock <= 0) {
       this.phase = 'lost';
     }
-    const target = clamp(p.x - width * 0.42, 0, Math.max(0, this.end - width));
+    const target = this.ride ? p.x - this.ride.goal : clamp(p.x - width * 0.42, 0, Math.max(0, this.end - width));
     this.camera = clamp(
       this.camera + (target - this.camera) * (1 - Math.exp(-dt * 7)),
-      0,
+      this.ride ? p.x - width : 0,
       Math.max(0, this.end - width)
     );
   }
 }
-if (typeof module !== 'undefined') module.exports = { Fight, STAGES, PERKS, ITEMS };
+if (typeof module !== 'undefined') module.exports = { Fight, STAGES, PERKS, ITEMS, RAGE_LINE };

@@ -65,8 +65,17 @@ class Renderer extends StageArt {
     this.meter(144, 68, length - 52, 12, p.fury / 100, BLUE);
     this.label('FURY', 87, 75, 19, BLUE, left);
     if (p.fury === 100) this.label('READY', 100 + length * 0.57, 75, 19, PAPER, { stroke: 3 });
+    this.meter(
+      144,
+      93,
+      length - 52,
+      8,
+      p.rage > 0 ? p.rage / RAGE_TIME : 1 - p.rageCool / RAGE_COOL,
+      p.rage > 0 ? '#ff4a12' : p.rageCool ? '#8d5b45' : '#ff9a3a'
+    );
+    this.label('POWER', 87, 98, 15, '#ff9a3a', left);
     if (p.weapon) {
-      this.label(ITEMS[p.weapon].label.toUpperCase() + '  ×' + p.uses, 3, 114, 22, ITEMS[p.weapon].color, left);
+      this.label(ITEMS[p.weapon].label.toUpperCase() + '  ×' + p.uses, 3, 121, 22, ITEMS[p.weapon].color, left);
     }
     c.restore();
 
@@ -97,8 +106,19 @@ class Renderer extends StageArt {
     );
     if (g.boss) {
       const width = 226 * unit;
-      this.label('THE MAESTRO', w / 2, stageY + 27 * unit, 18 * unit, '#ff6095', { stroke: 4, space: 1 });
-      this.meter((w - width) * 0.5, stageY + 43 * unit, width, 11 * unit, g.boss.hp / g.boss.maxHp, '#ff346b');
+      const god = g.boss.type === 3;
+      this.label(god ? 'DIO MERLIN' : 'THE MAESTRO', w / 2, stageY + 27 * unit, 18 * unit, god ? GOLD : '#ff6095', {
+        stroke: 4,
+        space: 1,
+      });
+      this.meter(
+        (w - width) * 0.5,
+        stageY + 43 * unit,
+        width,
+        11 * unit,
+        g.boss.hp / g.boss.maxHp,
+        god ? '#ffb11a' : '#ff346b'
+      );
     } else {
       this.label(
         'WAVE  0' + (g.wave + 1) + ' / 0' + g.level.waves.length,
@@ -129,9 +149,13 @@ class Renderer extends StageArt {
       const title =
         g.phase === 'clear'
           ? 'STAGE CLEAR'
-          : g.boss
-            ? 'BOSS FIGHT'
-            : g.wave
+          : g.ride
+            ? 'FULL THROTTLE'
+            : g.boss
+              ? g.boss.type === 3
+                ? 'FINAL BOSS'
+                : 'BOSS FIGHT'
+              : g.wave
               ? 'WAVE 0' + (g.wave + 1)
               : 'FIGHT!';
       const y = Math.max(mid, stageY + unit * (g.boss ? 112 : 92));
@@ -152,8 +176,8 @@ class Renderer extends StageArt {
       const k = clamp(w / 1260, 0.72, 1.4);
       c.translate(w / 2, h - 25 * k);
       c.scale(k, k);
-      this.box(-330, -19, 660, 38, '#070a149c');
-      this.label('WASD  Move      J  Attack      K  Jump      L  Fury      ESC  Pause', 0, 0, 17, PAPER, {
+      this.box(-385, -19, 770, 38, '#070a149c');
+      this.label('WASD  Move      J  Attack      K  Jump      L  Fury      I  Power      ESC  Pause', 0, 0, 17, PAPER, {
         upright: true,
         space: 0.85,
       });
@@ -185,16 +209,26 @@ class Renderer extends StageArt {
       ['attack', 'fist', right, attackY, 0.703, GOLD],
       ['jump', 'jump', right - 1.42 * r, attackY + 0.035 * r, 0.541, PAPER],
       ['fury', 'bolt', right - 0.5 * r, attackY - 1.29 * r, 0.5, BLUE],
+      ['power', 'flame', right - 1.68 * r, attackY - 1.1 * r, 0.44, '#ff8a2a'],
     ]) {
       const rr = r * f;
+      const level =
+        id === 'fury' ? g.player.fury / 100 : id === 'power' ? 1 - g.player.rageCool / RAGE_COOL : 1;
       const held = ui.held[id],
-        lit = id !== 'fury' || g.player.fury >= 100;
-      this.target(id, id === 'fury' ? 'Fury' : id === 'jump' ? 'Jump' : 'Attack', xx, yy, rr * 2.12, rr * 2.12);
+        lit = level >= 1;
+      this.target(
+        id,
+        { fury: 'Fury', jump: 'Jump', power: 'Power up', attack: 'Attack' }[id],
+        xx,
+        yy,
+        rr * 2.12,
+        rr * 2.12
+      );
       this.ellipse(xx, yy, rr, rr, held ? col : '#071122cf', lit ? col : '#aaa9', 2.4);
       this.ellipse(xx, yy, rr * 0.87, rr * 0.87, lit ? col + '38' : '#adadde1a');
       if (!lit) {
         c.beginPath();
-        c.arc(xx, yy, rr, -Math.PI / 2, (TAU * g.player.fury) / 100 - Math.PI / 2);
+        c.arc(xx, yy, rr, -Math.PI / 2, TAU * level - Math.PI / 2);
         c.strokeStyle = col;
         c.lineWidth = 4;
         c.stroke();
@@ -245,6 +279,7 @@ class Renderer extends StageArt {
             ['Arrow', 'Jump or dodge a shockwave'],
             ['Jump + fist', 'Flying kick'],
             ['Bolt', 'Unleash Fury when fully charged'],
+            ['Flame', 'Power up for harder hits'],
           ]
         : [
             ['WASD / Arrows', 'Move in four directions'],
@@ -252,12 +287,13 @@ class Renderer extends StageArt {
             ['K / Space', 'Jump or dodge a shockwave'],
             ['Jump + J', 'Flying kick'],
             ['L', 'Unleash Fury when fully charged'],
+            ['I', 'Power up for harder hits'],
           ];
       rows.forEach(([key, label], i) => {
-        const yy = y(-105 + i * 43);
+        const yy = y(-108 + i * 36);
         this.label(key.toUpperCase(), x(-245), yy, u * 19, GOLD, { align: 'left' });
         this.label(label, x(-78), yy, u * 19, PAPER, { align: 'left', upright: true, sx: 0.94 });
-        this.box(x(-246), yy + 21 * u, 492 * u, 1, '#efeeff36');
+        this.box(x(-246), yy + 18 * u, 492 * u, 1, '#efeeff36');
       });
       text('Walk over weapons, burek and coffee to collect them.', 124, 18, BLUE, { upright: true });
       text('Clear each wave, then follow the arrow to advance.', 151, 18, BLUE, { upright: true });

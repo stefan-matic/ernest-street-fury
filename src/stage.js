@@ -61,8 +61,12 @@ class StageArt extends Art {
     c.translate(am * (Math.random() - 0.5), v.top + am * (Math.random() - 0.5));
     c.scale(v.scale, v.scale);
     const bw = Math.max(1740, v.width + 90);
-    const scroll = ((bw - v.width) * g.camera) / Math.max(1, g.length - v.width);
+    const scroll = g.camera < 0 ? g.camera * 0.55 : ((bw - v.width) * g.camera) / Math.max(1, g.length - v.width);
     c.drawImage(art, -scroll - 7, -6, bw + 14, 732);
+    for (let edge = -scroll - 7; edge > 0; edge -= bw + 14) {
+      c.drawImage(art, edge - bw - 14, -6, bw + 14, 732);
+      this.box(edge - 170, -6, 170, 732, this.grad(edge - 170, 0, edge, 0, '#080e1800', INK, INK));
+    }
     this.box(
       -5,
       0,
@@ -78,10 +82,10 @@ class StageArt extends Art {
     if (!ui.still) this.weather(g);
     const people = [g.player, ...g.enemies];
     for (const e of people) {
-      const size = e.type === 2 ? 117 : e === g.player ? 84 : 87;
+      const size = e.type === 3 ? 150 : e.type === 2 ? 117 : e === g.player ? (g.ride ? 150 : 84) : 87;
       this.ellipse(e.x, e.y - 2, size, 15, '#04021191');
       this.ellipse(e.x, e.y - 1, size * 0.77, 9, '#03020c99');
-      if (e === g.player) this.ellipse(e.x, e.y - 3, 86, 15, null, '#ffce32bb', 2.4);
+      if (e === g.player && !g.ride) this.ellipse(e.x, e.y - 3, 86, 15, null, '#ffce32bb', 2.4);
       if (e.attack?.special && !e.attack.fired) {
         this.ellipse(e.x, e.y, 345, 149, '#ff154715', '#ff4790', 3);
         this.ellipse(
@@ -94,9 +98,30 @@ class StageArt extends Art {
       }
     }
     for (const d of g.drops) this.pickup(d, g.time);
+    if (g.bike) {
+      this.ellipse(g.bike.x, g.bike.y - 2, 150, 15, '#04021191');
+      people.push({ y: g.bike.y - 1, parked: g.bike });
+    }
     people.sort((a, b) => a.y - b.y);
-    for (const e of people) this.fighter(e, e === g.player, g);
+    for (const e of people) {
+      if (e.parked) this.parked(e.parked);
+      else this.fighter(e, e === g.player, g);
+    }
+    for (const s of g.shots) this.shot(s, g.time);
     for (const f of g.effects) this.fx(f);
+    if (g.say) this.bubble(g);
+    if (g.ride && !ui.still) {
+      const k = Math.min(1, g.ride.speed / 700);
+      for (let i = 0; i < 22; i++) {
+        const len = 90 + hash(i + 7) * 240;
+        const x =
+          g.camera +
+          v.width +
+          len -
+          ((hash(i) * 3000 + g.time * (1500 + hash(i + 3) * 1400)) % (v.width + len * 2));
+        this.box(x, 300 + hash(i + 19) * 410, len * k, 2 + hash(i + 5) * 2, i % 3 ? '#fff6df38' : '#fff6df70');
+      }
+    }
     c.restore();
     if (g.red > 0 && !ui.still) {
       const gr = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w * 0.64);
@@ -113,7 +138,7 @@ class StageArt extends Art {
     const { time: t, camera: x, width: w, stage } = g;
     for (let i = 0; i < 54; i++) {
       const speed = hash(i) * 0.5 + 0.5;
-      const u = ((hash(i + 55) * w + x * 0.85 + 78 * t * speed) % w) + x;
+      const u = ((((hash(i + 55) * w + x * 0.85 + 78 * t * speed) % w) + w) % w) + x;
       const y = ((((hash(i + 132) + t * (stage === 1 ? 1.25 : -0.18) * speed) % 1) + 1) % 1) * 720;
       if (stage === 1) this.shape([u, y, u + 2, y, u + 8, y - 36], '#a2d7ff52');
       else if (stage === 2)
@@ -123,6 +148,8 @@ class StageArt extends Art {
   }
 
   fighter(e, hero, g) {
+    if (hero && g.ride) return this.rider(e, g);
+    if (e.type === 3) return this.god(e, g);
     const c = this.c,
       boss = e.type === 2;
     const a = e.attack,
@@ -172,9 +199,9 @@ class StageArt extends Art {
     if (hero) c.imageSmoothingQuality = 'medium';
     const res = hero ? 2 : 1;
     const drawFrame = () => c.drawImage(image, x * res, y * res, w * res, h * res, x - ox, y - oy, w, h);
-    if (hero && a?.kind === 'fury') {
+    if (hero && (a?.kind === 'fury' || e.rage > 0)) {
       c.save();
-      c.shadowColor = BLUE;
+      c.shadowColor = a?.kind === 'fury' ? BLUE : '#ff4a12';
       c.shadowBlur = 24;
       drawFrame();
       c.restore();
@@ -220,6 +247,222 @@ class StageArt extends Art {
       this.label('P1', e.x, sy - 25, 25, GOLD, { stroke: 5 });
       this.shape([e.x - 11, sy - 11, e.x + 11, sy - 11, e.x, sy], GOLD, INK, 2);
     }
+  }
+
+  bike(spin, running) {
+    const c = this.c;
+    const line = (points, color, width) => {
+      c.beginPath();
+      c.moveTo(points[0], points[1]);
+      for (let i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1]);
+      c.lineCap = c.lineJoin = 'round';
+      c.strokeStyle = INK;
+      c.lineWidth = width + 8;
+      c.stroke();
+      c.strokeStyle = color;
+      c.lineWidth = width;
+      c.stroke();
+    };
+    if (running) {
+      const flick = 46 + hash(Math.floor(spin * 3)) * 52;
+      this.shape([-232, -90, -232, -58, -244 - flick, -74], '#ff6a14');
+      this.shape([-232, -83, -232, -65, -238 - flick * 0.5, -74], '#ffe27a');
+      const beam = this.grad(140, 0, 520, 0, '#fff3b055', '#fff3b000');
+      this.shape([140, -196, 520, -250, 520, -70, 140, -176], beam);
+    }
+    for (const x of [-150, 165]) {
+      this.ellipse(x, -62, 62, 62, INK);
+      this.ellipse(x, -62, 44, 44, '#1b2638', '#c8d3e4', 5);
+      c.save();
+      c.translate(x, -62);
+      c.rotate(spin);
+      for (let i = 0; i < 3; i++) {
+        this.box(-2, -42, 4, 84, '#c8d3e4');
+        c.rotate(TAU / 6);
+      }
+      c.restore();
+      this.ellipse(x, -62, 12, 12, GOLD, INK, 3);
+    }
+    line([40, -60, -70, -54, -230, -74], '#c8d3e4', 13);
+    line([-150, -62, -24, -86], '#57657d', 10);
+    line([165, -62, 108, -196], '#c8d3e4', 10);
+    this.shape([-64, -130, 66, -130, 46, -50, -50, -50], '#2a3448', INK, 6);
+    for (let i = 0; i < 3; i++) this.box(-44 + i * 5, -116 + i * 19, 86 - i * 10, 8, '#57657d');
+    this.shape([-205, -130, -140, -158, -130, -130, -190, -110], '#d92f3a', INK, 6);
+    this.shape([-150, -152, -26, -162, -18, -132, -140, -126], '#1a1d27', INK, 6);
+    this.shape([-30, -178, 58, -198, 112, -180, 104, -146, -18, -128], '#d92f3a', INK, 6);
+    this.shape([-12, -162, 96, -178, 98, -167, -10, -150], GOLD);
+    this.ellipse(128, -186, 17, 19, '#fff3b0', INK, 5);
+    line([108, -196, 86, -228, 62, -224], '#c8d3e4', 8);
+  }
+
+  rider(e, g) {
+    const c = this.c;
+    const size = 0.625 * (1 + (e.y - 575) * 0.00084);
+    const [x, y, w, h, ox, oy] = HERO[6];
+    c.save();
+    c.translate(e.x, e.y - Math.abs(Math.sin(g.time * 31)) * 2.5);
+    c.scale(size, size);
+    c.translate(-192, -79);
+    c.rotate(-0.05 * Math.min(1, g.ride.speed / 600));
+    c.translate(192, 79);
+    c.save();
+    c.scale(1.28, 1.28);
+    this.bike(e.stride, true);
+    c.restore();
+    c.imageSmoothingQuality = 'medium';
+    c.translate(-72, -114);
+    c.rotate(0.12);
+    c.drawImage(this.images.hero, x * 2, y * 2, w * 2, h * 2, x - ox, y - oy, w, h);
+    c.restore();
+  }
+
+  parked(b) {
+    const c = this.c;
+    const size = 0.625 * (1 + (b.y - 575) * 0.00084);
+    c.save();
+    c.translate(b.x, b.y);
+    c.scale(size * 1.28, size * 1.28);
+    this.bike(0.4, false);
+    c.restore();
+  }
+
+  ghost(key, sx, sy, sw, sh, filter, round) {
+    const cache = (this.ghosts ||= {});
+    if (!cache[key]) {
+      const el = (cache[key] = document.createElement('canvas'));
+      el.width = sw;
+      el.height = sh;
+      const x = el.getContext('2d');
+      if (round) {
+        x.beginPath();
+        x.ellipse(sw / 2, sh / 2, sw / 2, sh / 2, 0, 0, TAU);
+        x.clip();
+      }
+      x.filter = filter;
+      x.drawImage(this.images.rivals, sx, sy, sw, sh, 0, 0, sw, sh);
+    }
+    return cache[key];
+  }
+
+  god(e, g) {
+    const c = this.c,
+      a = e.attack,
+      t = g.time;
+    const size = 1.02 * (1 + (e.y - 575) * 0.00084);
+    const hover = e.z ? 0 : 26 + Math.sin(t * 2.6) * 9;
+    const wind = a && !a.fired ? a.t / a.wind : 0;
+    const hit = a?.fired ? Math.max(0, 1 - (a.t - a.wind) / 0.3) : 0;
+    const tints = [
+      'sepia(1) saturate(3.2) hue-rotate(-12deg) brightness(1.08)',
+      'sepia(1) saturate(3) hue-rotate(140deg) brightness(1.1)',
+      'sepia(1) saturate(4) hue-rotate(275deg) brightness(1.1)',
+    ];
+    c.save();
+    c.translate(e.x, e.y - e.z - hover);
+    c.scale(size * e.dir, size);
+    if (!e.hp) {
+      c.globalAlpha = Math.min(1, e.death * 4);
+      c.translate(0, -92);
+      c.rotate(-Math.min(1, (0.7 - e.death) * 2.5) * 1.36);
+      c.translate(0, 92);
+    }
+    c.save();
+    c.translate(8, -235);
+    const glow = c.createRadialGradient(0, 0, 20, 0, 0, 330);
+    glow.addColorStop(0, '#ffd34a88');
+    glow.addColorStop(0.55, '#ff348a30');
+    glow.addColorStop(1, '#ff348a00');
+    this.box(-330, -330, 660, 660, glow);
+    if (!this.ui.still) c.rotate(t * 0.5);
+    for (let i = 0; i < 12; i++) {
+      this.shape([-10, -150, 0, -235 - 40 * hash(i), 10, -150], i % 2 ? '#ffd34a77' : '#ff59aa66');
+      c.rotate(TAU / 12);
+    }
+    c.restore();
+    this.ellipse(8, -280, 124, 124, null, '#ffd34a', 7);
+    this.ellipse(8, -280, 108, 108, null, '#fff6df99', 2);
+    for (let i = 0; i < 6; i++) {
+      const back = i % 2,
+        n = i >> 1;
+      let angle = -1.28 + n * 0.56 + Math.sin(t * 2.2 + i * 1.7) * 0.07 - wind * 0.32;
+      if (hit && (a.special || !back)) angle += ((a.special ? 0.55 : 0.1) - angle) * hit;
+      c.save();
+      c.translate(back ? -14 : 24, -238);
+      if (back) c.scale(-1, 1);
+      c.rotate(angle);
+      c.drawImage(this.ghost('arm' + n, 1322, 753, 165, 50, tints[n]), 14, -25);
+      c.restore();
+    }
+    for (const side of [-1, 1]) {
+      c.save();
+      c.translate(11 + side * 74, -268 + Math.sin(t * 2.6 + side) * 4);
+      c.scale(side * 0.94, 0.94);
+      c.rotate(0.34);
+      if (wind && a.volley) {
+        c.shadowColor = '#ff59aa';
+        c.shadowBlur = 30 * wind;
+      }
+      c.drawImage(this.ghost('head' + side, 178, 686, 84, 96, tints[side < 0 ? 1 : 0], true), -42, -48);
+      c.restore();
+    }
+    const down = e.stun > 0 || !e.hp;
+    const [x, y, w, h, ox, oy] = down ? MOTION[8] : a?.fired && !a.special && !a.volley ? RIVALS[8] : RIVALS[6];
+    const image = this.images[down ? 'motion' : 'rivals'];
+    c.drawImage(image, x, y, w, h, x - ox, y - oy, w, h);
+    if (e.flash > 0 && !this.ui.still) {
+      c.globalCompositeOperation = 'lighter';
+      c.globalAlpha = 0.83;
+      c.drawImage(image, x, y, w, h, x - ox, y - oy, w, h);
+    }
+    c.restore();
+    if (e.hp && wind)
+      this.label(
+        a.special ? 'JUMP!' : a.volley ? 'DODGE!' : '!',
+        e.x + e.dir * 190,
+        e.y - e.z - hover - 300 * size,
+        43,
+        a.special || a.volley ? '#ff59aa' : GOLD,
+        { stroke: 7 }
+      );
+  }
+
+  shot(s, t) {
+    const c = this.c,
+      dir = Math.sign(s.vx);
+    this.ellipse(s.x, s.y, 30, 7, '#04021199');
+    c.save();
+    c.translate(s.x, s.y - 40);
+    this.shape([0, -17, -dir * 120, 0, 0, 17], '#ff348a88');
+    this.shape([0, -9, -dir * 70, 0, 0, 9], '#ffd34acc');
+    const glow = c.createRadialGradient(0, 0, 4, 0, 0, 44);
+    glow.addColorStop(0, '#ff59aacc');
+    glow.addColorStop(1, '#ff59aa00');
+    this.box(-44, -44, 88, 88, glow);
+    this.ellipse(0, 0, 19 + Math.sin(t * 30) * 2, 19 + Math.sin(t * 30) * 2, '#fff6df', '#ffd34a', 5);
+    c.restore();
+  }
+
+  bubble(g) {
+    const c = this.c,
+      p = g.player,
+      s = g.say;
+    c.save();
+    c.font = '900 24px Game, Arial, sans-serif';
+    const half = c.measureText(s.text).width * 0.47 + 24;
+    const x = clamp(p.x + 60, g.camera + half + 14, g.camera + g.width - half - 14);
+    const y = p.y - p.z - 322;
+    c.globalAlpha = clamp(s.t * 4, 0, 1);
+    this.shape([p.x + 14, y + 20, p.x + 58, y + 20, p.x + 12, y + 64], PAPER, INK, 4);
+    this.shape(
+      [x - half + 12, y - 28, x + half, y - 28, x + half, y + 16, x + half - 12, y + 28, x - half, y + 28, x - half, y - 16],
+      PAPER,
+      INK,
+      4
+    );
+    this.shape([p.x + 18, y + 18, p.x + 54, y + 18, p.x + 30, y + 30], PAPER);
+    this.label(s.text, x, y + 1, 24, INK, { upright: true, sx: 0.94 });
+    c.restore();
   }
 
   item(type) {

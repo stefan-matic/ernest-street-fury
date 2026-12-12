@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
@@ -15,8 +15,11 @@ const html = source('index.html')
     const data = file === 'src/main.js' ? 'window.GAME_ART=' + JSON.stringify(art) + ';\n' : '';
     return '<script>\n' + data + source(file) + '\n</script>';
   });
-mkdirSync('dist', { recursive: true });
+mkdirSync('dist/assets', { recursive: true });
 writeFileSync('dist/index.html', html);
+for (const file of readdirSync('assets')) {
+  if (file.endsWith('.mp3')) copyFileSync('assets/' + file, 'dist/assets/' + file);
+}
 console.log(
   'Built dist/index.html with ' +
     Object.keys(art).length +

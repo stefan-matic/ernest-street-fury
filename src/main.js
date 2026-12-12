@@ -51,7 +51,8 @@
     lag = 0;
   let bufferJump = 0,
     bufferAttack = 0,
-    bufferFury = 0;
+    bufferFury = 0,
+    bufferPower = 0;
 
   function resize() {
     if (pressed.size) clearInput();
@@ -94,19 +95,20 @@
   function clearInput() {
     keys.clear();
     pressed.clear();
-    stick.x = stick.y = bufferAttack = bufferJump = bufferFury = 0;
+    stick.x = stick.y = bufferAttack = bufferJump = bufferFury = bufferPower = 0;
     for (const k of Object.keys(held)) held[k] = false;
   }
   function screen(name) {
     clearInput();
     ui.hot = '';
     ui.screen = name;
+    sound.music(ui.run ? 'gameplay' : 'menu');
     dirty = true;
     status.textContent = {
       menu: 'Ernest Street Fury. Press Enter to start.',
-      play: ui.run?.level.name + '. Move with arrow keys, hold J to attack, K to jump, L for Fury.',
+      play: ui.run?.level.name + '. Move with arrow keys, hold J to attack, K to jump, L for Fury, I to power up.',
       pause: 'Game paused',
-      help: 'Move in four directions. Hold J to attack, K to jump, L for Fury. Walk over items to collect them.',
+      help: 'Move in four directions. Hold J to attack, K to jump, L for Fury, I to power up. Walk over items to collect them.',
       upgrade: 'Choose an upgrade with keys 1 to 3.',
       lost: 'Knocked out. ' + RESULT_LINES.lost + ' Score ' + ui.run?.score,
       won: 'VICTORY! ' + RESULT_LINES.won + ' Score ' + ui.run?.score,
@@ -122,6 +124,7 @@
       case 'start':
         ui.newBest = false;
         ui.run = new Fight((name) => sound.play(name), renderer.viewport(w, h, ui.touch).width);
+        sound.music('gameplay', true);
         screen('play');
         return;
       case 'pause':
@@ -172,6 +175,7 @@
   function action(id) {
     if (id === 'jump') bufferJump = 0.145;
     if (id === 'fury') bufferFury = 0.18;
+    if (id === 'power') bufferPower = 0.18;
     if (id === 'attack') bufferAttack = 0.21;
   }
 
@@ -193,7 +197,7 @@
       ui.touch = true;
       dirty = true;
     }
-    if (!['move', 'jump', 'attack', 'fury'].includes(id)) return;
+    if (!['move', 'jump', 'attack', 'fury', 'power'].includes(id)) return;
     e.preventDefault();
     e.target.setPointerCapture(e.pointerId);
     pressed.set(e.pointerId, id);
@@ -225,7 +229,7 @@
   controls.addEventListener('click', (e) => {
     const id = e.target.dataset.id;
     if (!id) return;
-    if (['attack', 'jump', 'fury'].includes(id)) {
+    if (['attack', 'jump', 'fury', 'power'].includes(id)) {
       if (!e.detail) action(id);
     } else perform(id);
   });
@@ -243,6 +247,7 @@
       if (k === 'Escape' || k === 'KeyP') return perform('pause');
       if (k === 'KeyK' || k === 'Space') action('jump');
       if (k === 'KeyL') action('fury');
+      if (k === 'KeyI') action('power');
       if (k === 'KeyJ') action('attack');
       if (ui.touch && ['KeyW', 'KeyA', 'KeyJ', 'ArrowLeft', 'ArrowRight', 'KeyD'].includes(k)) {
         ui.touch = false;
@@ -259,6 +264,8 @@
     pause();
   });
   document.addEventListener('visibilitychange', () => {
+    sound.away = document.hidden;
+    sound.tune();
     if (document.hidden) pause();
   });
   window.addEventListener('resize', resize);
@@ -277,6 +284,7 @@
       attack: held.attack || keys.has('KeyJ') || bufferAttack > 0,
       jump: bufferJump > 0,
       fury: bufferFury > 0,
+      power: bufferPower > 0,
     };
     const prev = game.player.attack,
       canAct = game.freeze <= 0;
@@ -285,6 +293,7 @@
       bufferJump = game.player.z > 0 ? 0 : bufferJump - dt;
       bufferAttack = game.player.attack !== prev && game.player.attack ? 0 : bufferAttack - dt;
       bufferFury = game.player.attack?.kind === 'fury' ? 0 : bufferFury - dt;
+      bufferPower = game.player.rageCool ? 0 : bufferPower - dt;
     }
     if (game.score > ui.best) {
       ui.best = game.score;
@@ -306,7 +315,6 @@
         step(1 / 120);
         lag -= 1 / 120;
       }
-      sound.beat(ui.run.stage);
       dirty = true;
     }
     if (dirty || (ui.screen === 'menu' && !ui.still && now - painted >= 33)) {

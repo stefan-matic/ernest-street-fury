@@ -1,11 +1,31 @@
 'use strict';
-// The short synth score and effects run entirely in Web Audio.
+// Effects are synthesized in Web Audio. The two music tracks are looped audio files.
 class Sound {
   constructor() {
-    this.step = 0;
-    this.next = 0;
+    this.songs = {};
+    this.track = '';
+  }
+  music(name, restart) {
+    this.track = name;
+    if (restart && this.songs[name]) this.songs[name].currentTime = 0;
+    this.tune();
+  }
+  tune() {
+    if (!this.live || typeof Audio === 'undefined') return;
+    for (const name of ['menu', 'gameplay']) {
+      const song = (this.songs[name] ||= Object.assign(new Audio('assets/' + name + '.mp3'), {
+        loop: true,
+        volume: 0.5,
+      }));
+      if (name === this.track && !this.muted && !this.away) song.play().catch(() => {});
+      else song.pause();
+    }
   }
   unlock() {
+    if (!this.live) {
+      this.live = true;
+      this.tune();
+    }
     const Engine = window.AudioContext || window.webkitAudioContext;
     if (!Engine) return;
     if (!this.ctx) {
@@ -74,6 +94,17 @@ class Sound {
         note(82, 740, 0.35, 0.25, 'sawtooth');
         note(3800, 130, 0.58, 0.5, 'noise', 0.12);
         break;
+      case 'power':
+        note(110, 880, 0.4, 0.3, 'sawtooth');
+        [392, 494, 587, 784].forEach((n, i) => note(n, n, 0.2, 0.2, 'square', 0.1 + i * 0.07));
+        break;
+      case 'rev':
+        note(48, 190, 0.7, 0.34, 'sawtooth');
+        note(900, 2600, 0.7, 0.22, 'noise');
+        break;
+      case 'engine':
+        note(92, 74, 0.13, 0.13, 'sawtooth');
+        break;
       case 'warning':
         note(280, 138, 0.32, 0.2, 'square');
         break;
@@ -85,8 +116,6 @@ class Sound {
         break;
       case 'start':
       case 'wave':
-        this.next = 0;
-        this.step = 0;
         note(122, 36, 0.48, 0.6);
         break;
       case 'clear':
@@ -101,35 +130,9 @@ class Sound {
         break;
     }
   }
-  beat(stage) {
-    if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime;
-    if (this.next < now - 0.05) this.next = now;
-    const interval = 15 / (108 + stage * 8);
-    while (this.next < now + 0.09) {
-      const i = this.step % 16,
-        bar = (this.step >> 4) % 8,
-        d = Math.max(0, this.next - now);
-      const root = [55, 55, 65.41, 49, 55, 55, 73.42, 49][bar];
-      if ([0, 3, 6, 10, 12, 15].includes(i)) this.tone(147, 35, 0.26, 0.51, 'sine', d);
-      if (i === 4 || i === 12) this.tone(3800, 580, 0.185, 0.29, 'noise', d);
-      if (i % 2 === 0 || i === 15) this.tone(9800, 6500, 0.055, 0.07, 'noise', d);
-      if ([0, 2, 3, 6, 8, 11, 14].includes(i)) {
-        const bass = root * (i % 3 === 2 ? 2 : 1);
-        this.tone(bass, bass, 0.21, 0.21, 'triangle', d);
-        this.tone(bass * 2, bass * 2, 0.1, 0.055, 'sawtooth', d);
-      }
-      if (bar % 2 && [1, 3, 7, 10, 14].includes(i)) {
-        const pitch =
-          220 * Math.pow(2, [7, 0, 12, 10, 7, 0, 0, 3, 0, 0, 5, 0, 0, 0, bar === 7 ? -2 : 0][i] / 12);
-        this.tone(pitch, pitch, 0.27, 0.054, 'square', d);
-      }
-      this.step++;
-      this.next += interval;
-    }
-  }
   mute(value) {
     this.muted = value;
+    this.tune();
     if (this.master) this.master.gain.setTargetAtTime(value ? 0 : 0.48, this.ctx.currentTime, 0.01);
   }
 }

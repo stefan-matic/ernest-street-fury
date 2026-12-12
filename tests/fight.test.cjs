@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Fight, STAGES, ITEMS } = require('../src/fight.js');
+const { Fight, STAGES, ITEMS, RAGE_LINE } = require('../src/fight.js');
 
 function advance(g, seconds, input = {}) {
   for (let i = 0; i < Math.round(seconds * 120); i++) g.tick(1 / 120, { x: 0, y: 0, ...input }, g.width);
@@ -76,14 +76,73 @@ test('jumping clears the final shockwave', () => {
   for (const jump of [false, true]) {
     const g = new Fight();
     g.startStage(2);
-    g.wave = 2;
+    g.wave = STAGES[2].waves.length - 2;
     g.enemies = [];
     g.spawnWave();
     const boss = g.boss;
     boss.x = g.player.x + 180;
     boss.attack = { t: 0.64, wind: 0.78, special: true };
     advance(g, 0.56, { jump });
-    assert.equal(g.player.hp, jump ? 100 : 82);
+    assert.equal(g.player.hp, jump ? 100 : 72);
+  }
+});
+
+test('power-up speaks the line, boosts damage and then cools down', () => {
+  const hit = (power) => {
+    const g = new Fight(),
+      p = g.player,
+      e = g.enemies[0];
+    e.x = p.x + 120;
+    e.y = p.y;
+    e.hp = e.maxHp = 500;
+    advance(g, 0.2, { attack: true, power });
+    return [g, 500 - e.hp];
+  };
+  const [, base] = hit(false);
+  const [g, boosted] = hit(true);
+  assert.ok(boosted > base);
+  assert.equal(g.say.text, RAGE_LINE);
+  advance(g, 8);
+  assert.equal(g.player.rage, 0);
+  assert.ok(g.player.rageCool > 0);
+  g.say = null;
+  advance(g, 0.05, { power: true });
+  assert.equal(g.say, null);
+});
+
+test('motorcycle ride plows through enemies between stages', () => {
+  const g = new Fight();
+  g.phase = 'upgrade';
+  g.enemies = [];
+  g.upgrade(1);
+  assert.equal(g.phase, 'ride');
+  const hp = g.player.hp;
+  for (let i = 0; i < 20 && g.ride; i++) advance(g, 1);
+  assert.equal(g.phase, 'fight');
+  assert.equal(g.plowed, 10);
+  assert.equal(g.player.hp, hp);
+  assert.ok(g.bike);
+  assert.equal(g.enemies.filter((e) => e.hp).length, STAGES[1].waves[0].length);
+});
+
+test('Dio Merlin is the last opponent and his volley can be jumped', () => {
+  assert.deepEqual(STAGES.at(-1).waves.at(-1), [3]);
+  for (const jump of [false, true]) {
+    const g = new Fight();
+    g.startStage(2);
+    g.wave = STAGES[2].waves.length - 1;
+    g.enemies = [];
+    g.spawnWave();
+    const boss = g.boss;
+    assert.equal(boss.type, 3);
+    boss.z = 0;
+    boss.x = g.player.x + 400;
+    boss.y = g.player.y;
+    boss.attack = { t: 0.7, wind: 0.72, volley: true };
+    advance(g, 0.34);
+    assert.equal(g.shots.length, 3);
+    advance(g, 0.4, { jump });
+    assert.equal(g.player.hp, jump ? 100 : 78);
   }
 });
 
@@ -103,7 +162,7 @@ for (const [width, perk] of [
     const g = new Fight(undefined, width);
     const waves = new Set();
     let upgrades = 0;
-    for (let f = 0; f < 120 * 125 && !['lost', 'won'].includes(g.phase); f++) {
+    for (let f = 0; f < 120 * 300 && !['lost', 'won'].includes(g.phase); f++) {
       if (g.phase === 'upgrade') {
         g.upgrade(perk);
         upgrades++;
@@ -115,23 +174,27 @@ for (const [width, perk] of [
       const dx = enemy ? enemy.x - p.x : 0,
         dy = enemy ? enemy.y - p.y : 0;
       const walking = g.phase === 'walk';
-      const jump = g.boss?.attack?.special && g.boss.attack.t > 0.57 && g.boss.attack.t < 0.64 && !p.z;
+      const shot = g.shots.some((s) => Math.abs(s.y - p.y) < 40 && (p.x - s.x) * s.vx > 0 && Math.abs(s.x - p.x) < 150);
+      const jump =
+        ((g.boss?.attack?.special && g.boss.attack.t > 0.57 && g.boss.attack.t < 0.64) || shot) && !p.z;
       const input = {
         x: walking ? 1 : Math.abs(dx) > 143 ? Math.sign(dx) : 0,
         y: walking ? Math.sign(570 - p.y) : Math.sign(dy),
         attack: !!enemy,
         jump,
         fury: p.fury >= 100 && Math.abs(dx) < 260,
+        power: !!g.boss,
       };
       const len = Math.max(1, Math.hypot(input.x, input.y));
       input.x /= len;
       input.y /= len;
       g.tick(1 / 120, input, width);
-      assert.ok(p.x >= 0 && p.x <= g.length && p.z >= 0 && p.hp <= p.maxHp);
+      assert.ok((g.ride || p.x >= 0) && p.x <= g.length && p.z >= 0 && p.hp <= p.maxHp);
     }
     assert.equal(g.phase, 'won');
-    assert.equal(g.kos, STAGES.flatMap((s) => s.waves).flat().length);
-    assert.equal(waves.size, 9);
+    assert.equal(g.kos - g.plowed, STAGES.flatMap((s) => s.waves).flat().length);
+    assert.equal(g.plowed, 20);
+    assert.equal(waves.size, 16);
     assert.equal(upgrades, 2);
     assert.ok(g.bestCombo > 1 && g.score > 0);
   });
